@@ -45,6 +45,7 @@
 #define TELNET_PORT 2323
 #define KEYS_PORT 23571
 #define KEYS_PORT_TRIES 10
+#define BRAILLE_PORT 23582
 #define KEYS_WAIT_MS 30000
 #define KEYS_POLL_MS 250
 #define COMMAND_SIZE 4096
@@ -387,7 +388,7 @@ static void create_nand_images(void)
 	}
 }
 
-static void start_emulator(PROCESS_INFORMATION *process, int keys_port)
+static void start_emulator(PROCESS_INFORMATION *process, int keys_port, int braille_port)
 {
 	char command[COMMAND_SIZE];
 	int length;
@@ -396,8 +397,9 @@ static void start_emulator(PROCESS_INFORMATION *process, int keys_port)
 	length = snprintf(command, sizeof(command),
 		"qemu\\qemu-system-arm.exe -M %s -display none -serial stdio -icount shift=auto"
 		" -nic user,model=lan9118,hostfwd=tcp:127.0.0.1:%d-:23"
-		" -chardev socket,id=keys,host=127.0.0.1,port=%d,server=on,wait=off",
-		qt ? "everest,qt=on" : "everest", TELNET_PORT, keys_port);
+		" -chardev socket,id=keys,host=127.0.0.1,port=%d,server=on,wait=off"
+		" -chardev socket,id=braille,host=127.0.0.1,port=%d,server=on,wait=off",
+		qt ? "everest,qt=on" : "everest", TELNET_PORT, keys_port, braille_port);
 	for (chip = 0; chip < NAND_CHIP_COUNT; chip++) {
 		length += snprintf(command + length, sizeof(command) - length,
 			" -drive if=mtd,index=%d,format=qcow2,file=%s\\nand%d.qcow2", chip, state_folder(), chip);
@@ -442,27 +444,27 @@ static BOOL port_free(int port)
 	return free;
 }
 
-static int find_keys_port(void)
+static int find_free_port(int first, int except)
 {
 	int port;
 
-	for (port = KEYS_PORT; port < KEYS_PORT + KEYS_PORT_TRIES; port++) {
-		if (port_free(port)) {
+	for (port = first; port < first + KEYS_PORT_TRIES; port++) {
+		if (port != except && port_free(port)) {
 			return port;
 		}
 	}
 	fail(FALSE, "Ports %d to %d are all in use by other programs. Close them and try again.",
-		KEYS_PORT, KEYS_PORT + KEYS_PORT_TRIES - 1);
+		first, first + KEYS_PORT_TRIES - 1);
 	return -1;
 }
 
-static void start_keyboard(HANDLE qemu, int keys_port)
+static void start_keyboard(HANDLE qemu, int keys_port, int braille_port)
 {
 	char command[COMMAND_SIZE];
 	ULONGLONG deadline = GetTickCount64() + KEYS_WAIT_MS;
 	PROCESS_INFORMATION process;
 
-	snprintf(command, sizeof(command), "keyboard.exe %s%d", qt ? "--qt " : "", keys_port);
+	snprintf(command, sizeof(command), "keyboard.exe %s%d %d", qt ? "--qt " : "", keys_port, braille_port);
 	while (!port_open(keys_port)) {
 		if (WaitForSingleObject(qemu, KEYS_POLL_MS) == WAIT_OBJECT_0) {
 			return;
@@ -495,6 +497,7 @@ int main(int argc, char **argv)
 	DWORD exit_code = 1;
 	const char *problem;
 	int keys_port;
+	int braille_port;
 	int i;
 
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -528,9 +531,10 @@ int main(int argc, char **argv)
 	create_nand_images();
 	WSAStartup(MAKEWORD(2, 2), &winsock);
 	SetConsoleCtrlHandler(ignore_interrupt, TRUE);
-	keys_port = find_keys_port();
-	start_emulator(&qemu, keys_port);
-	start_keyboard(qemu.hProcess, keys_port);
+	keys_port = find_free_port(KEYS_PORT, -1);
+	braille_port = find_free_port(BRAILLE_PORT, keys_port);
+	start_emulator(&qemu, keys_port, braille_port);
+	start_keyboard(qemu.hProcess, keys_port, braille_port);
 	WaitForSingleObject(qemu.hProcess, INFINITE);
 	GetExitCodeProcess(qemu.hProcess, &exit_code);
 	return (int)exit_code;

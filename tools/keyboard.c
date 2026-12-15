@@ -20,8 +20,8 @@
  * (READ), right Alt (FUNCTION), F1 (HELP), F2 (REPEAT), F3 (MENU), and `
  * (the bottom row single quote). Escape is the QT ESCAPE key, so Alt+F4 quits.
  *
- * Build: gcc -O2 -mwindows -o keyboard.exe tools/keyboard.c -lws2_32
- * Usage: keyboard.exe [--qt] [port]   (default port 23571)
+ * Build: gcc -O2 -mwindows -o keyboard.exe tools/keyboard.c -lws2_32 -lgdi32
+ * Usage: keyboard.exe [--qt] [keys_port] [braille_port]
  */
 
 #include <stdio.h>
@@ -31,6 +31,8 @@
 #include <windows.h>
 
 #define DEFAULT_PORT 23571
+#define DISPLAY_PORT 23582
+#define WM_BRAILLE_DATA (WM_APP + 1)
 #define KEYBOARD_FIFO 1
 #define POWER_SWITCH_SOURCE 3
 #define RELEASE_FLAG 0x80
@@ -59,8 +61,8 @@
 #define SCAN_RCONTROL (EXTENDED | SCAN_CONTROL)
 #define SCAN_RALT (EXTENDED | SCAN_ALT)
 #define POWER_SWITCH_KEY SCAN_F12
-#define WINDOW_WIDTH 480
-#define WINDOW_HEIGHT 160
+#define WINDOW_WIDTH 840
+#define WINDOW_HEIGHT 220
 #define INSTANCE_MUTEX "Local\\keysoft-emu-keyboard"
 
 static const char window_class[] = "BrailleKeyboard";
@@ -150,9 +152,39 @@ static size_t key_count = sizeof(braille_map) / sizeof(braille_map[0]);
 static BOOL qt;
 
 static SOCKET sock = INVALID_SOCKET;
+static SOCKET braille_sock = INVALID_SOCKET;
+static int display_port = DISPLAY_PORT;
+static unsigned char braille_frame[32];
+static size_t braille_count;
 static BOOL held[KEY_COUNT];
 static BOOL power_off;
 static HWND label;
+static HWND braille_label;
+static HFONT braille_font;
+
+static void receive_braille(void)
+{
+	char bytes[256];
+	int count;
+	int i;
+
+	while ((count = recv(braille_sock, bytes, sizeof(bytes), 0)) > 0) {
+		for (i = 0; i < count; i++) {
+			braille_frame[braille_count++] = (unsigned char)bytes[i];
+			if (braille_count == sizeof(braille_frame)) {
+				WCHAR text[33];
+				int cell;
+
+				for (cell = 0; cell < 32; cell++) {
+					text[cell] = (WCHAR)(0x2800 + braille_frame[cell]);
+				}
+				text[32] = 0;
+				SetWindowTextW(braille_label, text);
+				braille_count = 0;
+			}
+		}
+	}
+}
 
 static int find_code(WORD key)
 {
@@ -284,9 +316,41 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
 		label = CreateWindowA("STATIC", qt ? qt_instructions : braille_instructions, WS_CHILD | WS_VISIBLE,
 			0, 0, 0, 0, window, NULL, ((CREATESTRUCT *)lparam)->hInstance, NULL);
 		SendMessageA(label, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), FALSE);
+		braille_label = CreateWindowW(L"STATIC", L"Braille display: waiting for KeySoft", WS_CHILD | WS_VISIBLE,
+			0, 0, 0, 0, window, NULL, ((CREATESTRUCT *)lparam)->hInstance, NULL);
+		braille_font = CreateFontW(-28, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+			DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+			DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI Symbol");
+		SendMessageW(braille_label, WM_SETFONT, (WPARAM)braille_font, FALSE);
+		SetTimer(window, 1, 500, NULL);
 		return 0;
 	case WM_SIZE:
-		MoveWindow(label, 0, 0, LOWORD(lparam), HIWORD(lparam), TRUE);
+		MoveWindow(label, 0, 0, LOWORD(lparam), 110, TRUE);
+		MoveWindow(braille_label, 0, 115, LOWORD(lparam),
+			HIWORD(lparam) > 115 ? HIWORD(lparam) - 115 : 0, TRUE);
+		return 0;
+	case WM_BRAILLE_DATA:
+		if ((SOCKET)wparam != braille_sock) {
+			return 0;
+		}
+		if (WSAGETSELECTERROR(lparam) || WSAGETSELECTEVENT(lparam) == FD_CLOSE) {
+			closesocket(braille_sock);
+			braille_sock = INVALID_SOCKET;
+			braille_count = 0;
+			SetWindowTextW(braille_label, L"Braille display disconnected");
+		} else if (WSAGETSELECTEVENT(lparam) == FD_READ) {
+			receive_braille();
+		}
+		return 0;
+	case WM_TIMER:
+		if (braille_sock == INVALID_SOCKET) {
+			braille_sock = connect_to_emulator(display_port);
+			if (braille_sock != INVALID_SOCKET &&
+				WSAAsyncSelect(braille_sock, window, WM_BRAILLE_DATA, FD_READ | FD_CLOSE) == SOCKET_ERROR) {
+				closesocket(braille_sock);
+				braille_sock = INVALID_SOCKET;
+			}
+		}
 		return 0;
 	/* Keys pressed while Alt is down come as system keys. */
 	case WM_SYSKEYDOWN:
@@ -305,6 +369,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
 		release_held_keys(window);
 		return 0;
 	case WM_DESTROY:
+		KillTimer(window, 1);
+		if (braille_sock != INVALID_SOCKET) {
+			closesocket(braille_sock);
+		}
+		DeleteObject(braille_font);
 		PostQuitMessage(0);
 		return 0;
 	}
@@ -320,6 +389,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, i
 	HWND window;
 	MSG msg;
 	int i;
+	int numeric = 0;
 
 	(void)previous;
 	(void)command_line;
@@ -329,7 +399,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, i
 			key_map = qt_map;
 			key_count = sizeof(qt_map) / sizeof(qt_map[0]);
 		} else {
-			port = atoi(__argv[i]);
+			if (numeric++ == 0) {
+				port = atoi(__argv[i]);
+			} else {
+				display_port = atoi(__argv[i]);
+			}
 		}
 	}
 	if (CreateMutexA(NULL, TRUE, INSTANCE_MUTEX) && GetLastError() == ERROR_ALREADY_EXISTS) {

@@ -1,5 +1,7 @@
 # KeySoft Emulator
 
+For the macOS build and emulated braille output, see [MAC.md](MAC.md).
+
 This project recreates KeySoft 9.5.1 from the HumanWare BrailleNote Apex and runs the original Windows CE software on a modern Windows computer. Almost everything in the original KeySoft experience works, including speech, networking, persistent storage, and both braille and QWERTY keyboard input.
 
 [Listen to a demo (MP3, 11 MB)](https://ctemm.me/files/keysoft-emu-demo.mp3)
@@ -21,7 +23,7 @@ If you want to get up and running quickly, you do not need to build the emulator
 1. Download `keysoft-emu-<version>.zip` (for example, `keysoft-emu-1.0.0.zip`) from the [Releases](../../releases) page and unzip it.
 2. Get a KeySoft 9.5 update file. The list and hashes in the next section tell you which files work.
 3. Put the update file in the `keysoft-emu` folder.
-4. Run `start-emu.exe`. The first run extracts the firmware and checks it, then the emulator starts and the braille keyboard window opens.
+4. Run `start-emu.exe`. The first run extracts the firmware and checks it, then the emulator starts and the braille keyboard window opens. The window shows the 32 braille cells produced by KeySoft. It reads the emulated display hardware directly; KeyView and Visual Display are not needed.
 
 To emulate the Apex QT, which has a QWERTY keyboard in place of the braille keyboard, run `start-emu-qt.bat` instead. You can also run `start-emu.exe --qt` from a command prompt. The QT keeps its settings and files in the `state-qt` folder, apart from the BT's `state` folder. KeySoft saves the keyboard type the first time it starts, so the two models can't share a folder. Your documents and settings don't carry over between them.
 
@@ -200,7 +202,7 @@ The machine also applies three narrow patches in guest memory. They bypass licen
 
 Almost everything works, with some notable exceptions:
 
-1. Braille display output is not shown, and connected braille displays are not yet supported.
+1. The emulator shows the braille cells in its keyboard window, but it does not yet drive a connected physical braille display. On macOS, the emulated cells can also be read in a terminal; see [MAC.md](MAC.md).
 2. USB devices and removable storage are not supported.
 3. VGA display output is not supported.
 4. The FM radio is not supported.

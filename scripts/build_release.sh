@@ -19,7 +19,7 @@ ZIP="$DIST/keysoft-emu-$VERSION.zip"
 rm -rf "$STAGE" "$ZIP"
 mkdir -p "$STAGE/qemu"
 gcc -O2 -DVERSION="\"$VERSION\"" -o "$STAGE/start-emu.exe" "$PROJECT/tools/start-emu.c" -lws2_32
-gcc -O2 -mwindows -o "$STAGE/keyboard.exe" "$PROJECT/tools/keyboard.c" -lws2_32
+gcc -O2 -mwindows -o "$STAGE/keyboard.exe" "$PROJECT/tools/keyboard.c" -lws2_32 -lgdi32
 
 # qemu-img gets its own build folder so the emulator build keeps its options.
 if [ ! -f "$QEMU_TREE/build-img/qemu-img.exe" ]; then

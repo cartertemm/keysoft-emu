@@ -1,8 +1,13 @@
 #!/bin/bash
 # Copy the Everest device models into a QEMU source tree and build qemu-system-arm.
-# Run inside an MSYS2 MINGW64 shell: scripts/build_qemu.sh [qemu source tree]
+# Run inside an MSYS2 MINGW64 shell or on macOS: scripts/build_qemu.sh [qemu source tree]
 # The default tree is the parent of $QEMU_BUILD, or ~/qemu-everest/qemu.
 set -euo pipefail
+
+if [ "$(uname -s)" = Darwin ]; then
+	# Command Line Tools can be installed without a default SDK for cc.
+	export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
+fi
 
 QEMU_BUILD="${QEMU_BUILD:-$HOME/qemu-everest/qemu/build}"
 QEMU_TREE="${1:-$(dirname "$QEMU_BUILD")}"
@@ -22,6 +27,7 @@ done
 cp -r "$OVERLAY/hw" "$QEMU_TREE/"
 add_source hw/arm arm_common_ss everest.c
 add_source hw/ssi system_ss imx31_cspi.c
+add_source hw/ssi system_ss everest_braille.c
 add_source hw/misc system_ss mc13783.c
 add_source hw/dma system_ss imx31_sdma.c
 add_source hw/rtc system_ss imx31_rtc.c
@@ -36,4 +42,4 @@ cd "$QEMU_TREE/build"
 [ -f build.ninja ] || ../configure --target-list=arm-softmmu --disable-docs --disable-werror \
 	--disable-tools --disable-guest-agent --disable-gtk --disable-sdl --disable-vnc \
 	--enable-slirp --disable-capstone --disable-libcbor
-ninja qemu-system-arm.exe
+ninja qemu-system-arm$( [ "$(uname -s)" = Darwin ] || printf .exe )
