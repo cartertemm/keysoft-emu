@@ -36,6 +36,9 @@
 #define EVEREST_CSPI_COUNT 3
 #define EVEREST_PMIC_CSPI 1
 #define EVEREST_PMIC_CS 1
+#define EVEREST_BRAILLE_CSPI 2
+#define EVEREST_BRAILLE_CS 3
+#define EVEREST_BRAILLE_CHARDEV "braille"
 #define EVEREST_PMIC_IRQ_GPIO1_PIN 2
 
 /*
@@ -351,6 +354,8 @@ static void everest_init(MachineState *machine)
 	DeviceState *usb;
 	DeviceState *sdma;
 	DeviceState *keys;
+	DeviceState *braille;
+	Chardev *braille_chr;
 	DeviceState *uart[ARRAY_SIZE(everest_uart)];
 	DriveInfo *nand_drive;
 	uint32_t boot_stub[ARRAY_SIZE(everest_boot_stub)];
@@ -413,6 +418,18 @@ static void everest_init(MachineState *machine)
 	sysbus_connect_irq(SYS_BUS_DEVICE(s->cspi[EVEREST_PMIC_CSPI]), 1 + EVEREST_PMIC_CS,
 			qdev_get_gpio_in_named(pmic, SSI_GPIO_CS, 0));
 	qdev_connect_gpio_out(pmic, 0, qdev_get_gpio_in(DEVICE(&s->soc.gpio[0]), EVEREST_PMIC_IRQ_GPIO1_PIN));
+	braille_chr = qemu_chr_find(EVEREST_BRAILLE_CHARDEV);
+	if (braille_chr) {
+		braille = qdev_new("everest.braille");
+		qdev_prop_set_uint8(braille, "cs", EVEREST_BRAILLE_CS);
+		qdev_prop_set_chr(braille, "chardev", braille_chr);
+		ssi_realize_and_unref(braille,
+				(SSIBus *)qdev_get_child_bus(s->cspi[EVEREST_BRAILLE_CSPI], "spi"),
+				&error_fatal);
+		sysbus_connect_irq(SYS_BUS_DEVICE(s->cspi[EVEREST_BRAILLE_CSPI]),
+				1 + EVEREST_BRAILLE_CS,
+				qdev_get_gpio_in_named(braille, SSI_GPIO_CS, 0));
+	}
 
 	for (i = 0; i < ARRAY_SIZE(everest_boot_stub); i++) {
 		boot_stub[i] = cpu_to_le32(everest_boot_stub[i]);
